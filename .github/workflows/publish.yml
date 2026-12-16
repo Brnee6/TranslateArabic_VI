@@ -1,9 +1,11 @@
-name: Publish signed Windows release
+name: Publish TranslateArabic_VI
 on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
   push:
     branches: [main]
-    paths: ['incoming/**']
-  workflow_dispatch:
+    paths: ['.github/workflows/publish.yml']
 permissions:
   contents: write
 concurrency:
@@ -11,14 +13,54 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
+    if: github.repository == 'Brnee6/TranslateArabic_VI' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out public release policy
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Verify signature and publish release
+      - name: Check out installer dependency with a read-only key
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Brnee6/TranslateArabic_VI-source
+          ref: main
+          path: source
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          persist-credentials: false
+      - name: Compare stable versions and approved checksums
+        id: monitor
+        shell: pwsh
+        working-directory: source
+        run: python ci/watch.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Build the public installer and test UI, updates and rollback
+        if: steps.monitor.outputs.build == 'yes'
+        working-directory: source
+        shell: pwsh
+        run: ./ci/build-test.ps1
+      - name: Sign verified hashes
+        if: steps.monitor.outputs.build == 'yes'
+        shell: pwsh
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if ((Get-Content -Raw public.xml).Trim() -cne (Get-Content -Raw source/assets/public.xml).Trim()) { throw 'Key mismatch' }
+          & ./source/ci/sign.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          New-Item -ItemType Directory -Path incoming | Out-Null
+          Copy-Item -LiteralPath 'source/out/channel.json','source/out/TranslateArabic_VI.zip' -Destination incoming
+      - name: Publish signed Windows release
+        if: steps.monitor.outputs.build == 'yes'
         shell: pwsh
         run: ./publish.ps1
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Report compatibility changes
+        if: always() && steps.monitor.outputs.review == 'yes'
+        shell: pwsh
+        run: throw 'Unverified upstream files were excluded. See the run summary.'
