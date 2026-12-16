@@ -1,0 +1,24 @@
+name: Verify public distribution
+on:
+  workflow_dispatch:
+  push:
+    paths: ['public.xml', '.github/workflows/verify.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify public trust anchor
+        run: |
+          python - <<'PY'
+          from xml.etree import ElementTree as ET
+          from base64 import b64decode
+          root=ET.parse('public.xml').getroot()
+          assert {e.tag for e in root}=={'Modulus','Exponent'}
+          assert len(b64decode(root.findtext('Modulus')))>=384
+          PY
